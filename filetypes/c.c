@@ -55,7 +55,8 @@ static const char* yasc_keywords[] = {
   "defer",    "errdefer", "try",        "catch",      "error",   "module",
   "import",   "export",   "error_name", "error_from", "move",    "borrow",
   "unsafe",   "borrows",  "takes",      "when",       "ro",      "wo",
-  "w1c",      "unreachable", "cast",    "unsafe_cast", "c_api", "undefined", NULL};
+  "w1c",      "unreachable", "cast",    "unsafe_cast", "c_api", "undefined", "as",
+  "unsafe_suppress", NULL};
 
 // The permissions and modifiers of cast<...> / unsafe_cast<...>: keywords only
 // inside that list (int(T), float(T), enum(T) there are permissions, not types)
@@ -362,17 +363,44 @@ static bool only_blanks_before(const HighlightContext* ctx, int start) {
   return skip_blanks_back(ctx, start) < 0;
 }
 
-// `module a.b;` / `import a.b;`: the rest of the line after the keyword
-static bool module_name_follows(const HighlightContext* ctx, int end) {
+// The module name after `module` / `import` (ends at `end`): where the blanks
+// after it end, or -1 when no name follows
+static int module_name_end(const HighlightContext* ctx, int end) {
   int i = skip_blanks(ctx, end);
   if (i == end || i == ctx->len || !is_ident_start(ctx->line[i])) {
-    return false;
+    return -1;
   }
   while (i < ctx->len && (is_ident_char(ctx->line[i]) || ctx->line[i] == '.')) {
     ++i;
   }
-  i = skip_blanks(ctx, i);
+  return skip_blanks(ctx, i);
+}
+
+// `module a.b;` / `import a.b;`, and for import also `import a.b as c;` and
+// `import a.b *;`: the rest of the line after the keyword
+static bool module_name_follows(const HighlightContext* ctx, int end, bool is_import) {
+  int i = module_name_end(ctx, end);
+  if (i < 0 || i == ctx->len) {
+    return false;
+  }
+  if (is_import && ctx->line[i] == '*') {
+    i = skip_blanks(ctx, i + 1);
+  } else if (is_import && word_is(ctx->line, i, word_end(ctx, i), "as")) {
+    const int alias = skip_blanks(ctx, i + 2);
+    if (alias == i + 2 || alias == ctx->len || !is_ident_start(ctx->line[alias])) {
+      return false;
+    }
+    i = skip_blanks(ctx, word_end(ctx, alias));
+  }
   return i < ctx->len && ctx->line[i] == ';';
+}
+
+// The `as` of `import a.b as c;` starts at `start`
+static bool import_as_at(const HighlightContext* ctx, int start) {
+  const int first = skip_blanks(ctx, 0);
+  const int kw_end = word_end(ctx, first);
+  return word_is(ctx->line, first, kw_end, "import") && module_name_end(ctx, kw_end) == start &&
+         module_name_follows(ctx, kw_end, true);
 }
 
 // The token of a yasc word in this position, or -1 when it is a name here
@@ -504,8 +532,9 @@ static int yasc_word_token(const HighlightContext* ctx, int start, int end) {
                ? EHighlightToken_Keyword
                : -1;
   }
-  // the statement `unused(a, b);`: at a statement's start
-  if (word_is(line, start, end, "unused") && next == '(') {
+  // the statements `unused(a, b);` and `unsafe_suppress(leak, p);`: at a
+  // statement's start
+  if ((word_is(line, start, end, "unused") || word_is(line, start, end, "unsafe_suppress")) && next == '(') {
     const int p = skip_blanks_back(ctx, start);
     return p < 0 || strchr(";{}", line[p]) != NULL ? EHighlightToken_Keyword : -1;
   }
@@ -607,10 +636,14 @@ static int yasc_word_token(const HighlightContext* ctx, int start, int end) {
       word_is(line, start, end, "move") || word_is(line, start, end, "borrow")) {
     return next == '(' ? EHighlightToken_Keyword : -1;
   }
-  // module a.b; import a.b; export DECL -- at the start of a declaration
+  // module a.b; import a.b [as c | *]; export DECL -- at the start of a declaration
   if (word_is(line, start, end, "module") || word_is(line, start, end, "import")) {
-    return only_blanks_before(ctx, start) && module_name_follows(ctx, end) ? EHighlightToken_Keyword
-                                                                          : -1;
+    return only_blanks_before(ctx, start) && module_name_follows(ctx, end, line[start] == 'i')
+               ? EHighlightToken_Keyword
+               : -1;
+  }
+  if (word_is(line, start, end, "as")) {
+    return import_as_at(ctx, start) ? EHighlightToken_Keyword : -1;
   }
   if (word_is(line, start, end, "export")) {
     return only_blanks_before(ctx, start) && next_at > end && is_ident_start(next)

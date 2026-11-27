@@ -311,6 +311,11 @@ void test_yasc_modules(void) {
     "export typedef struct vec2 { int x, y; } vec2_t;",
     "  export vec2_t vec_add(vec2_t a, vec2_t b);",
     "int f(void) { import x; }",
+    "import stdint as c;",
+    "import stdint *;",
+    "int as = 1; module x as y;",
+    "import a as;",
+    "module m *;",
     NULL};
   Buffer* buffer = c_buffer(lines);
   TEST_CHECK(token_of(row_at(buffer, 0), "module") == K);
@@ -318,6 +323,15 @@ void test_yasc_modules(void) {
   TEST_CHECK(token_of(row_at(buffer, 2), "export") == K);
   TEST_CHECK(token_of(row_at(buffer, 3), "export") == K);
   TEST_CHECK(token_of(row_at(buffer, 4), "import") == N);
+  // namespaced imports: `as ALIAS` and `*`
+  TEST_CHECK(token_of(row_at(buffer, 5), "import") == K);
+  TEST_CHECK(token_of(row_at(buffer, 5), "as") == K);
+  TEST_CHECK(token_of(row_at(buffer, 6), "import") == K);
+  // `as` is a name anywhere else
+  TEST_CHECK(token_of(row_at(buffer, 7), "as") == N);
+  TEST_CHECK(token_of(row_at(buffer, 7), "module") == N);
+  TEST_CHECK(token_of(row_at(buffer, 8), "import") == N);
+  TEST_CHECK(token_of(row_at(buffer, 9), "module") == N);
   buffer_free(buffer);
 }
 
@@ -666,8 +680,11 @@ void test_yasc_param_access(void) {
     "int close(int drop ?owned(close) fd); struct out x; struct drop *d;",
     "               out struct passwd *?borrows(pwd) *result) {",
     "#define out foo",
+    "{ unsafe_suppress(leak, res); x = unsafe_suppress(1); }",
     NULL};
   Buffer* buffer = c_buffer(lines);
+  TEST_CHECK(token_of(row_at(buffer, 8), "unsafe_suppress(leak") == K);
+  TEST_CHECK(token_of(row_at(buffer, 8), "unsafe_suppress(1") == N);
   TEST_CHECK(token_of(row_at(buffer, 0), "inout") == K);
   TEST_CHECK(token_of(row_at(buffer, 0), "in const") == K);
   TEST_CHECK(token_of(row_at(buffer, 0), "out int") == K);
