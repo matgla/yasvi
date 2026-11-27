@@ -695,7 +695,14 @@ void test_yasc_param_access(void) {
   buffer_free(buffer);
 }
 
+/* a .yc file is yasc source: C highlighting with the yasc words */
+void test_yasc_yc_files_are_c(void) {
+  TEST_CHECK(filetype_by_extension("byteswap.yc") == &g_filetype_c);
+  TEST_CHECK(filetype_detect("libs/libc/stdint.yc", NULL) == &g_filetype_c);
+}
+
 TEST_LIST = {
+    {"test_yasc_yc_files_are_c", test_yasc_yc_files_are_c},
     {"test_yasc_param_access", test_yasc_param_access},
     {"test_yasc_ownership_qualifiers", test_yasc_ownership_qualifiers},
     {"test_yasc_brackets_and_readonly_name", test_yasc_brackets_and_readonly_name},

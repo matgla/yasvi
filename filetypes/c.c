@@ -20,7 +20,8 @@
 #include <stdbool.h>
 #include <string.h>
 
-static const char* c_extensions[] = {".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", NULL};
+// .yc: yasc sources (tinycc docs/yasc_modules.md, "File names")
+static const char* c_extensions[] = {".c", ".yc", ".h", ".cpp", ".hpp", ".cc", ".cxx", NULL};
 
 // C keywords
 static const char* keywords_1[] = {
