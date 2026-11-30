@@ -316,6 +316,21 @@ void test_yasc_modules(void) {
     "int as = 1; module x as y;",
     "import a as;",
     "module m *;",
+    "import lib.vec: vec_add, vec2_t;",
+    "import lib.vec:;",
+    "import lib.vec: a,;",
+    "int only = 1; import x only y;",
+    "import a.b: x;",
+    "export public {",
+    "  export private int f(void);",
+    "module public;",
+    "module private public.x;",
+    "module publicity;",
+    "int public = 1; module public x y;",
+    "module public x y;",
+    "module lib.vec export private {",
+    "module public stdlib;",
+    "export public;",
     NULL};
   Buffer* buffer = c_buffer(lines);
   TEST_CHECK(token_of(row_at(buffer, 0), "module") == K);
@@ -332,6 +347,36 @@ void test_yasc_modules(void) {
   TEST_CHECK(token_of(row_at(buffer, 7), "module") == N);
   TEST_CHECK(token_of(row_at(buffer, 8), "import") == N);
   TEST_CHECK(token_of(row_at(buffer, 9), "module") == N);
+  // `: x, y`: the listed names come plain
+  TEST_CHECK(token_of(row_at(buffer, 10), "import") == K);
+  TEST_CHECK(token_of(row_at(buffer, 10), "vec_add") == N);
+  TEST_CHECK(token_of(row_at(buffer, 11), "import") == N);
+  TEST_CHECK(token_of(row_at(buffer, 12), "import") == N);
+  // `only` is no yasc word (the old `import M only x;`)
+  TEST_CHECK(token_of(row_at(buffer, 13), "only") == N);
+  TEST_CHECK(token_of(row_at(buffer, 13), "import") == N);
+  TEST_CHECK(token_of(row_at(buffer, 14), "import") == K);
+  // `export public {` / `export private DECL`: which C header gets the declarations
+  TEST_CHECK(token_of(row_at(buffer, 15), "export") == K);
+  TEST_CHECK(token_of(row_at(buffer, 15), "public") == K);
+  TEST_CHECK(token_of(row_at(buffer, 16), "export") == K);
+  TEST_CHECK(token_of(row_at(buffer, 16), "private") == K);
+  // public / private are no module names, and names anywhere else
+  TEST_CHECK(token_of(row_at(buffer, 17), "module") == N);
+  TEST_CHECK(token_of(row_at(buffer, 17), "public") == N);
+  TEST_CHECK(token_of(row_at(buffer, 18), "module") == N);
+  TEST_CHECK(token_of(row_at(buffer, 18), "private") == N);
+  TEST_CHECK(token_of(row_at(buffer, 19), "module") == K);
+  TEST_CHECK(token_of(row_at(buffer, 20), "public") == N);
+  TEST_CHECK(token_of(row_at(buffer, 21), "module") == N);
+  TEST_CHECK(token_of(row_at(buffer, 21), "public") == N);
+  TEST_CHECK(token_of(row_at(buffer, 22), "module") == K);
+  TEST_CHECK(token_of(row_at(buffer, 22), "export") == K);
+  TEST_CHECK(token_of(row_at(buffer, 22), "private") == K);
+  // the old `module public NAME;` is an error: no colours
+  TEST_CHECK(token_of(row_at(buffer, 23), "module") == N);
+  TEST_CHECK(token_of(row_at(buffer, 23), "public") == N);
+  TEST_CHECK(token_of(row_at(buffer, 24), "public") == N);
   buffer_free(buffer);
 }
 
@@ -382,6 +427,29 @@ void test_yasc_lifetime_lists(void) {
   TEST_CHECK(token_of(row_at(buffer, 11), "static") == K);
   TEST_CHECK(token_of(row_at(buffer, 11), "view msg") == K);
   TEST_CHECK(token_of(row_at(buffer, 11), "msg") == N);
+  buffer_free(buffer);
+}
+
+// takes(p) / takes(p, ok: 0) after a result's type, when the function's name
+// follows (`int takes(int v);` is a function called takes)
+void test_yasc_takes_after_type(void) {
+  const char* lines[] = {
+    "!void takes(item) push(struct queue *q, void *owned item);",
+    "int takes(item, ok: 0) q_push(struct queue *q, void *owned item);",
+    "int takes(item, ok: >= 0) q_add(struct queue *q, void *owned item);",
+    "int takes(int v); int x = takes(3);",
+    NULL};
+  Buffer* buffer = c_buffer(lines);
+  TEST_CHECK(token_of(row_at(buffer, 0), "takes") == K);
+  TEST_CHECK(token_of(row_at(buffer, 0), "item) push") == N);
+  TEST_CHECK(token_of(row_at(buffer, 0), "push") == N);
+  TEST_CHECK(token_of(row_at(buffer, 1), "takes") == K);
+  TEST_CHECK(token_of(row_at(buffer, 1), "ok") == K);
+  TEST_CHECK(token_of(row_at(buffer, 1), "q_push") == N);
+  TEST_CHECK(token_of(row_at(buffer, 2), "takes") == K);
+  TEST_CHECK(token_of(row_at(buffer, 2), "ok") == K);
+  TEST_CHECK(token_of(row_at(buffer, 3), "takes") == N);
+  TEST_CHECK(token_of(row_at(buffer, 3), "takes(3)") == N);
   buffer_free(buffer);
 }
 
@@ -635,6 +703,43 @@ static bool span_is(const BufferRow* row, const char* needle, int token) {
   return true;
 }
 
+// @src( / @assert( / @discard( are builtins like @min; @noreturn, @unimplemented,
+// @deprecated and a bare @discard are declaration words: all one keyword with
+// their '@'; a name that only starts with one is not
+void test_at_words(void) {
+  const char* lines[] = {
+    "@noreturn void exit(int status);",
+    "@unimplemented(\"no xattrs\") int setx(int fd); @deprecated int old(void);",
+    "@discard int printf(const char *fmt, ...); @discard(g()); x = @src().line;",
+    "@noreturnx void f(void); @ noreturn int g; /* @noreturn */ s = \"@deprecated\";",
+    "@assert(p != nullptr); v = @bswap(x); assert = 1;",
+    NULL};
+  Buffer* buffer = c_buffer(lines);
+  BufferRow* row = row_at(buffer, 0);
+  TEST_CHECK(row->highlight_data[0] == K);
+  TEST_CHECK(span_is(row, "@noreturn", K));
+  TEST_CHECK(token_of(row, "exit") != K);
+  row = row_at(buffer, 1);
+  TEST_CHECK(span_is(row, "@unimplemented", K));
+  TEST_CHECK(token_of(row, "no xattrs") == EHighlightToken_String);
+  TEST_CHECK(span_is(row, "@deprecated", K));
+  row = row_at(buffer, 2);
+  TEST_CHECK(span_is(row, "@discard", K));
+  TEST_CHECK(token_of(row, "discard(g") == K);
+  TEST_CHECK(token_of(row, "src()") == K);
+  row = row_at(buffer, 3);
+  TEST_CHECK(token_of(row, "noreturnx") == N);
+  TEST_CHECK(token_of(row, "noreturn int") == N);
+  TEST_CHECK(token_of(row, "noreturn */") == EHighlightToken_Comment);
+  TEST_CHECK(token_of(row, "deprecated\"") == EHighlightToken_String);
+  row = row_at(buffer, 4);
+  TEST_CHECK(span_is(row, "@assert", K));
+  TEST_CHECK(span_is(row, "@bswap", K));
+  TEST_CHECK(token_of(row, "assert =") != K);
+  buffer_free(buffer);
+}
+
+
 void test_yasc_slices(void) {
   const char* lines[] = {
     "    [:0]char s = path[0:len:0];",
@@ -718,7 +823,47 @@ void test_yasc_yc_files_are_c(void) {
   TEST_CHECK(filetype_detect("libs/libc/stdint.yc", NULL) == &g_filetype_c);
 }
 
+// `?out T *p`: out that need not write on every return -- one word, glued,
+// after '(' or ',' as tcc lexes it; `*?out` is a nullable pointer named out
+void test_yasc_maybe_out(void) {
+  const char* lines[] = {
+    "static void put(?out FILE *stream, char *?field);",
+    "int pm(out void *?owned(free) *?out, size_t a,",
+    "       ?out struct addrinfo *?owned(freeaddrinfo) *res);",
+    "  x = c ?out : 1; y = f(a, b ?out:2);",
+    NULL};
+  Buffer* buffer = c_buffer(lines);
+  TEST_CHECK(token_of(row_at(buffer, 0), "?out") == K);
+  TEST_CHECK(token_of(row_at(buffer, 0), "out FILE") == K);
+  TEST_CHECK(token_of(row_at(buffer, 0), "FILE") != K);
+  TEST_CHECK(token_of(row_at(buffer, 1), "out,") == N);
+  TEST_CHECK(token_of(row_at(buffer, 2), "?out") == K);
+  TEST_CHECK(token_of(row_at(buffer, 2), "out struct") == K);
+  TEST_CHECK(token_of(row_at(buffer, 3), "out :") == N);
+  TEST_CHECK(token_of(row_at(buffer, 3), "out:") == N);
+  buffer_free(buffer);
+}
+
+void test_yasc_alias(void) {
+  const char* lines[] = {
+    "  alias void *?owned(free) m_new(size_t n) = m_alloc;",
+    "export public alias int f(int x) = g;",
+    "int alias = 1; alias = 2; alias++;",
+    "struct s { int alias; }; x.alias;",
+    NULL};
+  Buffer* buffer = c_buffer(lines);
+  TEST_CHECK(token_of(row_at(buffer, 0), "alias") == K);
+  TEST_CHECK(token_of(row_at(buffer, 1), "alias") == K);
+  TEST_CHECK(token_of(row_at(buffer, 2), "alias") != K);
+  TEST_CHECK(token_of(row_at(buffer, 2), "alias = 2") != K);
+  TEST_CHECK(token_of(row_at(buffer, 3), "alias;") != K);
+  TEST_CHECK(token_of(row_at(buffer, 3), "alias") != K);
+  buffer_free(buffer);
+}
+
 TEST_LIST = {
+    {"test_yasc_alias", test_yasc_alias},
+    {"test_yasc_maybe_out", test_yasc_maybe_out},
     {"test_yasc_yc_files_are_c", test_yasc_yc_files_are_c},
     {"test_yasc_param_access", test_yasc_param_access},
     {"test_yasc_ownership_qualifiers", test_yasc_ownership_qualifiers},
@@ -733,6 +878,7 @@ TEST_LIST = {
     {"test_yasc_modules", test_yasc_modules},
     {"test_yasc_lifetime_lists", test_yasc_lifetime_lists},
     {"test_yasc_lifetime_lists_as_names", test_yasc_lifetime_lists_as_names},
+    {"test_yasc_takes_after_type", test_yasc_takes_after_type},
     {"test_yasc_c_api", test_yasc_c_api},
     {"test_yasc_unsafe", test_yasc_unsafe},
     {"test_yasc_tagged_union", test_yasc_tagged_union},
@@ -741,6 +887,7 @@ TEST_LIST = {
     {"test_c_numbers", test_c_numbers},
     {"test_c_newer_keywords", test_c_newer_keywords},
     {"test_at_min_max", test_at_min_max},
+    {"test_at_words", test_at_words},
     {"test_yasc_slices", test_yasc_slices},
     {NULL, NULL},
 };

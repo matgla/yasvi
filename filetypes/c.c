@@ -56,7 +56,7 @@ static const char* yasc_keywords[] = {
   "import",   "export",   "error_name", "error_from", "move",    "borrow",
   "unsafe",   "borrows",  "takes",      "when",       "ro",      "wo",
   "w1c",      "unreachable", "cast",    "unsafe_cast", "c_api", "undefined", "as",
-  "unsafe_suppress", NULL};
+  "unsafe_suppress", "ok", "public", "private", "alias", NULL};
 
 // The permissions and modifiers of cast<...> / unsafe_cast<...>: keywords only
 // inside that list (int(T), float(T), enum(T) there are permissions, not types)
@@ -376,12 +376,48 @@ static int module_name_end(const HighlightContext* ctx, int end) {
   return skip_blanks(ctx, i);
 }
 
-// `module a.b;` / `import a.b;`, and for import also `import a.b as c;` and
-// `import a.b *;`: the rest of the line after the keyword
+static bool is_visibility_word(const HighlightContext* ctx, int start) {
+  const int end = word_end(ctx, start);
+  return word_is(ctx->line, start, end, "public") || word_is(ctx->line, start, end, "private");
+}
+
+// After `export` (ends at `end`): an export block's '{', a declaration, or
+// `public` / `private` and one of those
+static bool export_follows(const HighlightContext* ctx, int end) {
+  int i = skip_blanks(ctx, end);
+  if (i < ctx->len && ctx->line[i] == '{') {
+    return true;
+  }
+  if (i == end || i == ctx->len || !is_ident_start(ctx->line[i])) {
+    return false;
+  }
+  if (is_visibility_word(ctx, i)) {
+    const int w = word_end(ctx, i);
+    const int n = skip_blanks(ctx, w);
+    return n < ctx->len && (ctx->line[n] == '{' || (n > w && is_ident_start(ctx->line[n])));
+  }
+  return true;
+}
+
+// `module a.b;` / `import a.b;`, for module also `module a.b export
+// [public | private] {` (no module is named public or private: tcc module.c
+// yasc_module_decl), for import also `import a.b as c;`, `import a.b *;` and
+// `import a.b: x, y;`: the rest of the line after the keyword
 static bool module_name_follows(const HighlightContext* ctx, int end, bool is_import) {
+  if (!is_import && is_visibility_word(ctx, skip_blanks(ctx, end))) {
+    return false;
+  }
   int i = module_name_end(ctx, end);
   if (i < 0 || i == ctx->len) {
     return false;
+  }
+  if (!is_import && word_is(ctx->line, i, word_end(ctx, i), "export")) {
+    const int w = word_end(ctx, i);
+    int n = skip_blanks(ctx, w);
+    if (n < ctx->len && is_visibility_word(ctx, n)) {
+      n = skip_blanks(ctx, word_end(ctx, n));
+    }
+    return n < ctx->len && ctx->line[n] == '{';
   }
   if (is_import && ctx->line[i] == '*') {
     i = skip_blanks(ctx, i + 1);
@@ -391,16 +427,73 @@ static bool module_name_follows(const HighlightContext* ctx, int end, bool is_im
       return false;
     }
     i = skip_blanks(ctx, word_end(ctx, alias));
+  } else if (is_import && ctx->line[i] == ':') {
+    // one or more names, comma separated
+    int name = skip_blanks(ctx, i + 1);
+    for (;;) {
+      if (name == ctx->len || !is_ident_start(ctx->line[name])) {
+        return false;
+      }
+      i = skip_blanks(ctx, word_end(ctx, name));
+      if (i == ctx->len || ctx->line[i] != ',') {
+        break;
+      }
+      name = skip_blanks(ctx, i + 1);
+    }
   }
   return i < ctx->len && ctx->line[i] == ';';
 }
 
 // The `as` of `import a.b as c;` starts at `start`
-static bool import_as_at(const HighlightContext* ctx, int start) {
+static bool import_word_at(const HighlightContext* ctx, int start) {
   const int first = skip_blanks(ctx, 0);
   const int kw_end = word_end(ctx, first);
   return word_is(ctx->line, first, kw_end, "import") && module_name_end(ctx, kw_end) == start &&
          module_name_follows(ctx, kw_end, true);
+}
+
+// The `export` at `start` begins a declaration or an export block: first on
+// the line, or after `module a.b`
+static bool export_word_at(const HighlightContext* ctx, int start) {
+  const int first = skip_blanks(ctx, 0);
+  const int kw_end = word_end(ctx, first);
+  if (first == start) {
+    return export_follows(ctx, word_end(ctx, start));
+  }
+  return word_is(ctx->line, first, kw_end, "module") && module_name_end(ctx, kw_end) == start &&
+         module_name_follows(ctx, kw_end, false);
+}
+
+// The `alias` at `start` begins a declaration: first on the line, or after
+// `export`, `export public`, `export private`
+static bool alias_word_at(const HighlightContext* ctx, int start) {
+  int i = skip_blanks(ctx, 0);
+  if (i == start) {
+    return true;
+  }
+  int e = word_end(ctx, i);
+  if (!word_is(ctx->line, i, e, "export")) {
+    return false;
+  }
+  i = skip_blanks(ctx, e);
+  if (i == start) {
+    return true;
+  }
+  e = word_end(ctx, i);
+  return (word_is(ctx->line, i, e, "public") || word_is(ctx->line, i, e, "private")) && skip_blanks(ctx, e) == start;
+}
+
+// The `public` / `private` of `export public {` starts at `start`
+static bool export_level_at(const HighlightContext* ctx, int start) {
+  int e = start;
+  while (e > 0 && (ctx->line[e - 1] == ' ' || ctx->line[e - 1] == '\t')) {
+    --e;
+  }
+  int w = e;
+  while (w > 0 && is_ident_char(ctx->line[w - 1])) {
+    --w;
+  }
+  return e < start && word_is(ctx->line, w, e, "export") && export_word_at(ctx, w) && export_follows(ctx, e);
 }
 
 // The token of a yasc word in this position, or -1 when it is a name here
@@ -462,6 +555,23 @@ static bool is_param_word(const char* line, int start, int end) {
          word_is(line, start, end, "unused");
 }
 
+// In takes(...)'s list (`takes(p, ok: 0)`): the '(' before START at its level
+// follows the word takes
+static bool in_takes_list(const HighlightContext* ctx, int start) {
+  const char* line = ctx->line;
+  for (int i = start - 1; i >= 0; --i) {
+    if (line[i] == ')') {
+      return false;
+    }
+    if (line[i] == '(') {
+      int stop = 0;
+      const int w = word_before(ctx, i, &stop);
+      return w >= 0 && word_is(line, w, stop, "takes");
+    }
+  }
+  return false;
+}
+
 static int yasc_word_token(const HighlightContext* ctx, int start, int end) {
   const char* line = ctx->line;
   if (after_member_access(ctx, start)) {
@@ -470,6 +580,11 @@ static int yasc_word_token(const HighlightContext* ctx, int start, int end) {
   const int next_at = skip_blanks(ctx, end);
   const char next = next_at < ctx->len ? line[next_at] : '\0';
   const bool eol = next_at == ctx->len;
+
+  // `takes(p, ok: 0)`: the status that means p was taken
+  if (word_is(line, start, end, "ok")) {
+    return next == ':' && in_takes_list(ctx, start) ? EHighlightToken_Keyword : -1;
+  }
 
   // owned / view qualify a pointer: against its '*' (after its ?, in its @( )
   // qualifier); owned(dealloc), borrows(x), takes(p) there too
@@ -492,8 +607,15 @@ static int yasc_word_token(const HighlightContext* ctx, int start, int end) {
     }
     // after a type: int handles (`int view fd`, `int ?owned(close) fd`),
     // owned objects (`regex_t owned(regfree) re`), `struct t borrows(text) {`
-    if (!after_type_name(ctx, start) || word_is(line, start, end, "takes") || word_is(line, start, end, "c_api")) {
+    if (!after_type_name(ctx, start) || word_is(line, start, end, "c_api")) {
       return -1;
+    }
+    // `!void takes(p) f(...)`, `int takes(p, ok: 0) f(...)`: the function's
+    // name follows (`int takes(int v);` declares a function called takes)
+    if (word_is(line, start, end, "takes")) {
+      const int e = listed ? list_end(ctx, next_at) : -1;
+      const int n = e < 0 ? -1 : skip_blanks(ctx, e);
+      return n >= 0 && n < ctx->len && is_ident_start(line[n]) ? EHighlightToken_Keyword : -1;
     }
     if (listed) {
       return declaration_follows_list(ctx, next_at) ? EHighlightToken_Keyword : -1;
@@ -545,6 +667,15 @@ static int yasc_word_token(const HighlightContext* ctx, int start, int end) {
   // Names everywhere else, as the compiler reads them: `out char *out`,
   // `FILE *in`, `in = 0`, `int unused)`, `struct out x`.
   if (is_param_word(line, start, end)) {
+    // `?out T *p` (out that need not write on every return): the '?' glued to
+    // `out`, the pair after '(' or ',' (or first on a line), a type after it
+    if (start > 0 && line[start - 1] == '?') {
+      if (!word_is(line, start, end, "out") || next_at == end || !is_ident_start(next)) {
+        return -1;
+      }
+      const int p = skip_blanks_back(ctx, start - 1);
+      return p < 0 || line[p] == '(' || line[p] == ',' ? EHighlightToken_Keyword : -1;
+    }
     if (next == '?' && next_at + 1 < ctx->len && is_ident_start(line[next_at + 1]) &&
         !word_is(line, start, end, "in") && !word_is(line, start, end, "unused")) {
       const int w_end = word_end(ctx, next_at + 1);
@@ -636,19 +767,26 @@ static int yasc_word_token(const HighlightContext* ctx, int start, int end) {
       word_is(line, start, end, "move") || word_is(line, start, end, "borrow")) {
     return next == '(' ? EHighlightToken_Keyword : -1;
   }
-  // module a.b; import a.b [as c | *]; export DECL -- at the start of a declaration
+  // module a.b [export [public | private] {]; import a.b [as c | * | : x, y];
+  // export [public | private] DECL or { -- at the start of a declaration
   if (word_is(line, start, end, "module") || word_is(line, start, end, "import")) {
     return only_blanks_before(ctx, start) && module_name_follows(ctx, end, line[start] == 'i')
                ? EHighlightToken_Keyword
                : -1;
   }
   if (word_is(line, start, end, "as")) {
-    return import_as_at(ctx, start) ? EHighlightToken_Keyword : -1;
+    return import_word_at(ctx, start) ? EHighlightToken_Keyword : -1;
+  }
+  if (word_is(line, start, end, "public") || word_is(line, start, end, "private")) {
+    return export_level_at(ctx, start) ? EHighlightToken_Keyword : -1;
+  }
+  // `alias T f(params) = target;`: a declaration's first word (after `export
+  // [public | private]`), a type after it; a name anywhere else
+  if (word_is(line, start, end, "alias")) {
+    return is_ident_start(next) && alias_word_at(ctx, start) ? EHighlightToken_Keyword : -1;
   }
   if (word_is(line, start, end, "export")) {
-    return only_blanks_before(ctx, start) && next_at > end && is_ident_start(next)
-               ? EHighlightToken_Keyword
-               : -1;
+    return export_word_at(ctx, start) ? EHighlightToken_Keyword : -1;
   }
   return -1;
 }
@@ -773,13 +911,23 @@ static int slice_type_end(const HighlightContext* ctx, int i) {
   return end;
 }
 
-// @min( / @max(: tcc's short builtins (any C file). The end of the name, or -1
+// tcc's '@' words (any C file), the '@' against the name. Builtins take a
+// '(': @min( @max( @bswap( @src( @assert( @discard(. Declaration words: @noreturn,
+// @unimplemented and @deprecated (a ("message") may follow), and @discard
+// without a '(' (the result may be dropped). The end of the name, or -1
 static int at_builtin_end(const HighlightContext* ctx, int i) {
   if (ctx->line[i] != '@') {
     return -1;
   }
   const int end = word_end(ctx, i + 1);
-  if (!word_is(ctx->line, i + 1, end, "min") && !word_is(ctx->line, i + 1, end, "max")) {
+  const char* line = ctx->line;
+  if (word_is(line, i + 1, end, "noreturn") || word_is(line, i + 1, end, "unimplemented") ||
+      word_is(line, i + 1, end, "deprecated") || word_is(line, i + 1, end, "discard")) {
+    return end;
+  }
+  if (!word_is(line, i + 1, end, "min") && !word_is(line, i + 1, end, "max") &&
+      !word_is(line, i + 1, end, "bswap") && !word_is(line, i + 1, end, "src") &&
+      !word_is(line, i + 1, end, "assert")) {
     return -1;
   }
   const int paren = skip_blanks(ctx, end);
@@ -815,6 +963,10 @@ static bool highlight_token(HighlightContext* ctx, int token_start, int i) {
   }
   if (token < 0) {
     return false;
+  }
+  if (token == EHighlightToken_Keyword && token_start > 0 && ctx->line[token_start - 1] == '?' &&
+      word_is(ctx->line, token_start, i, "out")) {
+    --token_start;  // `?out` is one word
   }
   mark(ctx, token_start, i, token);
   return true;
