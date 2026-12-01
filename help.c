@@ -117,7 +117,7 @@ static const char* g_help_lines[] = {
   "  :set norecord   stop recording (record=on / record=off work too)",
   "",
   "Ex commands",
-  "  :w [file]      save, :wq save and quit, :q quit",
+  "  :w [file]      save, :wq save and quit, :q / :q! quit",
   "  :e FILE        open FILE (:open FILE too); a folder opens in the tree",
   "  :e  :e!        read this file again (:e! drops the changes)",
   "                 Tab completes file names after :e :open :r :w",

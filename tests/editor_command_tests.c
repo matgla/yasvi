@@ -169,6 +169,22 @@ void test_editor_command_quit(void) {
   editor_deinit(&editor);
 }
 
+void test_editor_command_quit_bang(void) {
+  Editor editor;
+  setup_editor(&editor);
+  editor_create_new_file(&editor);
+  editor_process_key(&editor, 'i');
+  editor_process_key(&editor, 'x');
+  editor_process_key(&editor, 27);
+
+  enter_command(&editor, "q!");
+
+  TEST_CHECK(editor.state == EditorState_Exiting);
+  TEST_CHECK(editor_should_exit(&editor));
+
+  editor_deinit(&editor);
+}
+
 void test_editor_command_invalid(void) {
   Editor editor;
   setup_editor(&editor);
@@ -637,6 +653,7 @@ void test_editor_command_help_opens_help_buffer(void) {
 TEST_LIST = {
     {"test_editor_system_tags", test_editor_system_tags},
     {"test_editor_command_quit", test_editor_command_quit},
+    {"test_editor_command_quit_bang", test_editor_command_quit_bang},
     {"test_editor_command_invalid", test_editor_command_invalid},
     {"test_editor_command_empty", test_editor_command_empty},
     {"test_editor_command_save_and_quit", test_editor_command_save_and_quit},
