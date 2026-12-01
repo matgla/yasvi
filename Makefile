@@ -1,5 +1,7 @@
 CC ?= armv8m-tcc
 CFLAGS = -Wall -Wextra $(ROOTFS_DEBUG_CFLAGS)
+# build_rootfs.sh's optimisation level (-O2), as every other app takes it.
+CFLAGS += $(ROOTFS_OPT_CFLAGS)
 # Track header dependencies: without them an incremental build keeps objects
 # compiled against an older struct layout (a stale main.o with a smaller Editor
 # left editor->completion uninitialised, and :q freed a pointer into .bss).
