@@ -10,7 +10,7 @@ LDFLAGS += -fsanitize=address
 endif
 
 # System Under Test sources (will be compiled with tests)
-SUT_SRCS = ../autosave.c ../buffer.c ../config.c ../fileops.c ../indent.c ../record.c ../termpanel.c ../buffer_row.c ../command.c ../completion.c ../help.c ../search.c ../tags.c \
+SUT_SRCS = ../autosave.c ../buffer.c ../config.c ../fileops.c ../indent.c ../record.c ../termpanel.c ../buffer_row.c ../command.c ../completion.c ../pathcomplete.c ../help.c ../search.c ../tags.c \
            ../make.c ../man.c ../run.c \
            ../filetypes/filetype.c ../filetypes/c.c ../filetypes/shell.c \
            ../filetypes/zig.c ../filetypes/pio.c ../filetypes/conf.c \
@@ -51,6 +51,7 @@ TEST_NAMES = buffer_tests command_tests \
              buffer_tab_integration_tests \
              search_tests \
              tags_tests \
+             pathcomplete_tests \
              search_cycle_tests \
              toolbar_layout_tests \
              autosave_tests \
@@ -127,7 +128,8 @@ build/buffer_file_tests: buffer_file_tests.c $(SUT_SRCS) acutest.h | build
 # Editor tests use a special build that compiles editor.c with mock ncurses
 # We use -include to force mock_ncurses.h to be included first, and -D to prevent real ncurses
 EDITOR_TEST_CFLAGS = $(CFLAGS) -include mock_ncurses.h -D__NCURSES_H \
-                     -DYASVI_SYSTEM_TAGS='"/tmp/yasvi_libc_test.tags"'
+                     -DYASVI_SYSTEM_TAGS='"/tmp/yasvi_libc_test.tags"' \
+                     -DYASVI_INCLUDE_PATH='"/tmp/yasvi_include_test"'
 
 build/editor_state_tests: editor_state_tests.c $(SUT_SRCS) $(MOCK_SRCS) $(TOOLBAR_SRCS) $(FM_SRCS) ../editor.c ../window.c acutest.h mock_ncurses.h | build
 	$(CC) $(EDITOR_TEST_CFLAGS) -o $@ editor_state_tests.c $(SUT_SRCS) $(MOCK_SRCS) $(TOOLBAR_SRCS) $(FM_SRCS) ../editor.c ../window.c $(LDFLAGS)
@@ -154,6 +156,9 @@ build/search_tests: search_tests.c $(SUT_SRCS) acutest.h | build
 
 build/tags_tests: tags_tests.c $(SUT_SRCS) acutest.h | build
 	$(CC) $(CFLAGS) -o $@ tags_tests.c $(SUT_SRCS) $(LDFLAGS)
+
+build/pathcomplete_tests: pathcomplete_tests.c $(SUT_SRCS) acutest.h | build
+	$(CC) $(CFLAGS) -o $@ pathcomplete_tests.c $(SUT_SRCS) $(LDFLAGS)
 
 build/search_cycle_tests: search_cycle_tests.c $(SUT_SRCS) acutest.h | build
 	$(CC) $(CFLAGS) -o $@ search_cycle_tests.c $(SUT_SRCS) $(LDFLAGS)

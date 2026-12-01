@@ -35,6 +35,7 @@ static const ConfigBool g_config_bools[] = {
   {"record", NULL, offsetof(EditorConfig, record), false},
   {"autoindent", "ai", offsetof(EditorConfig, autoindent), false},
   {"expandtab", "et", offsetof(EditorConfig, noexpandtab), true},
+  {"autocomplete", "ac", offsetof(EditorConfig, autocomplete), false},
 };
 
 #define CONFIG_BOOL_COUNT (sizeof(g_config_bools) / sizeof(g_config_bools[0]))
@@ -136,6 +137,7 @@ void config_init(EditorConfig* config) {
   config->noexpandtab = false;
   config->tabstop = CONFIG_DEFAULT_TABSTOP;
   config->shiftwidth = 0;
+  config->autocomplete = true;
 }
 
 // The setting `line` names, past an optional "set": its key and where the

@@ -262,6 +262,73 @@ int tags_lookup(const char* tags_path, const char* name, TagEntry** out) {
   return count;
 }
 
+// True when the header of the tags file open in `file` says its lines are
+// sorted byte by byte (!_TAG_FILE_SORTED 1; 2 is case-folded). Leaves the
+// file anywhere.
+static bool tags_file_sorted(FILE* file, char** line, size_t* capacity) {
+  while (getline(line, capacity, file) != -1) {
+    if (strncmp(*line, "!_", 2) != 0) {
+      return false;  // past the header
+    }
+    if (strncmp(*line, "!_TAG_FILE_SORTED\t", 18) == 0) {
+      return (*line)[18] == '1';
+    }
+  }
+  return false;
+}
+
+// In a sorted tags file, the offset of the first line that is not before
+// `prefix` -- where the names starting with it begin. A binary search over
+// byte offsets: the C library's tags are half a megabyte, too much to read on
+// a board for every completion. -1 when the file cannot be searched.
+static long tags_sorted_start(FILE* file,
+                              const char* prefix,
+                              size_t prefix_len,
+                              char** line,
+                              size_t* capacity) {
+  if (fseek(file, 0, SEEK_END) != 0) {
+    return -1;
+  }
+  long low = 0;  // every line starting before `low` sorts before `prefix`
+  long high = ftell(file);  // the answer is a line start in [low, high]
+  if (high < 0) {
+    return -1;
+  }
+  while (low < high) {
+    const long middle = low + (high - low) / 2;
+    // The first line starting at or after `middle`.
+    long start = middle;
+    if (middle > 0) {
+      if (fseek(file, middle - 1, SEEK_SET) != 0) {
+        return -1;
+      }
+      int c;
+      while ((c = fgetc(file)) != EOF && c != '\n') {
+      }
+      start = ftell(file);
+    } else if (fseek(file, 0, SEEK_SET) != 0) {
+      return -1;
+    }
+    if (start < 0 || start >= high) {
+      high = middle;  // no line starts in [middle, high)
+      continue;
+    }
+    if (getline(line, capacity, file) == -1) {
+      high = middle;
+      continue;
+    }
+    if (strncmp(*line, prefix, prefix_len) < 0) {
+      low = ftell(file);
+      if (low < 0) {
+        return -1;
+      }
+    } else {
+      high = start;
+    }
+  }
+  return low;
+}
+
 int tags_for_each_name(const char* tags_path,
                        const char* prefix,
                        bool (*visit)(void* context, const char* name, size_t len),
@@ -277,8 +344,24 @@ int tags_for_each_name(const char* tags_path,
   int count = 0;
   char* line = NULL;
   size_t capacity = 0;
+  // A sorted file holds the matches in one run from the searched start; an
+  // unsorted one is read whole.
+  bool sorted = prefix_len > 0 && tags_file_sorted(file, &line, &capacity);
+  if (sorted) {
+    const long start = tags_sorted_start(file, prefix, prefix_len, &line, &capacity);
+    sorted = start >= 0 && fseek(file, start, SEEK_SET) == 0;
+  }
+  if (!sorted) {
+    rewind(file);
+  }
   while (getline(&line, &capacity, file) != -1) {
-    if (strncmp(line, "!_TAG_", 6) == 0 || strncmp(line, prefix, prefix_len) != 0) {
+    if (strncmp(line, "!_TAG_", 6) == 0) {
+      continue;
+    }
+    if (strncmp(line, prefix, prefix_len) != 0) {
+      if (sorted) {
+        break;  // past the run of matches
+      }
       continue;
     }
     const char* tab = strchr(line, '\t');

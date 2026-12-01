@@ -157,12 +157,12 @@ void test_config_set_record(void) {
 void test_config_describe(void) {
   EditorConfig config;
   config_init(&config);
-  char out[64];
+  char out[128];
   config_describe(&config, out, sizeof(out));
-  check_string(out, "norecord autoindent expandtab tabstop=8 shiftwidth=0");
+  check_string(out, "norecord autoindent expandtab autocomplete tabstop=8 shiftwidth=0");
   config.record = true;
   config_describe(&config, out, sizeof(out));
-  check_string(out, "record autoindent expandtab tabstop=8 shiftwidth=0");
+  check_string(out, "record autoindent expandtab autocomplete tabstop=8 shiftwidth=0");
   // :set shows only the setting it names; ai is autoindent
   TEST_CHECK(config_set(&config, "noai") == ConfigSet_Ok);
   TEST_CHECK(!config.autoindent);

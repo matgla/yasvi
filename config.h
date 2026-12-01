@@ -41,6 +41,8 @@
 //   shiftwidth=N (sw)                  spaces per indent step for files
 //                                      whose indentation does not say; 0
 //                                      takes the editor's tab_size
+//   autocomplete / noautocomplete (ac) open the insert-mode completion menu
+//                                      by itself while a word is typed (on)
 // In a session, :set expandtab and :set shiftwidth change the current file
 // only (editor.c); here they are the defaults. A boolean also takes "key!",
 // which turns it over.
@@ -58,6 +60,7 @@ typedef struct {
   bool noexpandtab;
   unsigned char tabstop;
   unsigned char shiftwidth;
+  bool autocomplete;
 } EditorConfig;
 
 // The setting a :set line names, for those editor.c treats specially.
@@ -85,8 +88,8 @@ ConfigSetResult config_set(EditorConfig* config, const char* line);
 
 ConfigSetting config_setting_of(const char* line);
 
-// Every setting, as "norecord autoindent expandtab tabstop=8 shiftwidth=0",
-// into `out`.
+// Every setting, as "norecord autoindent expandtab autocomplete tabstop=8
+// shiftwidth=0", into `out`.
 void config_describe(const EditorConfig* config, char* out, size_t size);
 
 // What the setting `line` names takes, for a ConfigSet_BadValue: "tabstop is

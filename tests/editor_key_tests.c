@@ -54,6 +54,7 @@ static inline void window_deinit(MockWindow* window) {
 /* Include editor dependencies */
 #include "buffer.h"
 #include "command.h"
+#include "completion.h"
 #include "cursor.h"
 #include "search.h"
 #include "filetypes/filetype.h"
@@ -112,6 +113,11 @@ typedef struct {
   void* make;        // struct MakeState*
   struct {
     bool record;
+    bool autoindent;
+    bool noexpandtab;
+    unsigned char tabstop;
+    unsigned char shiftwidth;
+    bool autocomplete;
   } config;        // EditorConfig (config.h)
   void* recorder;  // struct Recorder*
   void* terminal;  // struct TermPanel*
@@ -122,6 +128,7 @@ void editor_process_key(Editor* editor, int key);
 void editor_deinit(Editor* editor);
 void editor_create_new_file(Editor* editor);
 int editor_get_cursor_x(const Editor* editor);
+bool editor_idle(Editor* editor);
 
 /* Test setup */
 static void setup_editor(Editor* editor) {
@@ -550,6 +557,160 @@ void test_editor_ctrl_n_completes_zig_builtins(void) {
   editor_deinit(&editor);
 }
 
+static bool menu_open(const Editor* editor) {
+  const Completion* completion = (const Completion*)editor->completion;
+  return completion != NULL && completion->active;
+}
+
+// The main loop's idle passes with no key waiting: the first comes straight
+// after the key, the menu opens on the next.
+static void idle_twice(Editor* editor) {
+  editor_idle(editor);
+  editor_idle(editor);
+}
+
+void test_editor_autocomplete_opens_the_menu_when_idle(void) {
+  Editor editor;
+  setup_insert_at_end(&editor, "counter count c");
+  editor.config.autocomplete = true;
+
+  editor_process_key(&editor, 'o');
+  editor_idle(&editor);  // the pass right after the key: not yet
+  TEST_CHECK(!menu_open(&editor));
+  editor_idle(&editor);
+  TEST_CHECK(menu_open(&editor));
+  // Nothing put in the line, nothing chosen.
+  TEST_CHECK(strcmp(current_text(&editor), "counter count co") == 0);
+  const Completion* completion = (const Completion*)editor.completion;
+  TEST_CHECK(completion->selected == -1);
+  TEST_CHECK(completion->list.count == 2);
+
+  editor_process_key(&editor, 0x0e);  // Ctrl-N picks from the open menu
+  TEST_CHECK(strcmp(current_text(&editor), "counter count counter") == 0);
+  editor_deinit(&editor);
+}
+
+void test_editor_autocomplete_follows_typing(void) {
+  Editor editor;
+  setup_insert_at_end(&editor, "counter count cab co");
+  editor.config.autocomplete = true;
+
+  editor_process_key(&editor, 'u');
+  idle_twice(&editor);
+  TEST_CHECK(menu_open(&editor));
+  editor_process_key(&editor, 'n');  // closes it, typed as usual...
+  TEST_CHECK(!menu_open(&editor));
+  TEST_CHECK(strcmp(current_text(&editor), "counter count cab coun") == 0);
+  editor_process_key(&editor, 't');
+  editor_process_key(&editor, 'e');
+  idle_twice(&editor);  // ...and it comes back for the longer word
+  TEST_CHECK(menu_open(&editor));
+  TEST_CHECK(((const Completion*)editor.completion)->list.count == 1);
+
+  // Backspace widens it again ("count" itself is no candidate, "coun" has two).
+  editor_process_key(&editor, 127);
+  editor_process_key(&editor, 127);
+  idle_twice(&editor);
+  TEST_CHECK(menu_open(&editor));
+  TEST_CHECK(((const Completion*)editor.completion)->list.count == 2);
+
+  // Escape leaves insert mode with the text as typed.
+  editor_process_key(&editor, 27);
+  TEST_CHECK(!menu_open(&editor));
+  TEST_CHECK(strcmp(current_text(&editor), "counter count cab coun") == 0);
+  editor_deinit(&editor);
+}
+
+void test_editor_autocomplete_waits_for_typing_to_stop(void) {
+  Editor editor;
+  setup_insert_at_end(&editor, "counter c");
+  editor.config.autocomplete = true;
+
+  editor_process_key(&editor, 'o');
+  editor_idle(&editor);
+  editor_process_key(&editor, 'u');  // the next key was already there
+  editor_idle(&editor);
+  TEST_CHECK(!menu_open(&editor));
+  editor_idle(&editor);
+  TEST_CHECK(menu_open(&editor));
+  editor_deinit(&editor);
+}
+
+void test_editor_autocomplete_quiet_cases(void) {
+  Editor editor;
+  setup_insert_at_end(&editor, "counter ");
+  editor.config.autocomplete = true;
+
+  // One character is not enough.
+  editor_process_key(&editor, 'c');
+  idle_twice(&editor);
+  TEST_CHECK(!menu_open(&editor));
+  // No candidates: no menu and no "No completions".
+  editor_process_key(&editor, 'z');
+  idle_twice(&editor);
+  TEST_CHECK(!menu_open(&editor));
+  TEST_CHECK(editor.error_message == NULL);
+  // Not a word character: nothing asked.
+  editor_process_key(&editor, 127);
+  editor_process_key(&editor, 'o');
+  editor_process_key(&editor, ' ');
+  idle_twice(&editor);
+  TEST_CHECK(!menu_open(&editor));
+  TEST_CHECK(strcmp(current_text(&editor), "counter co ") == 0);
+  editor_deinit(&editor);
+
+  // Ctrl-E closes the menu and leaves the line alone.
+  setup_insert_at_end(&editor, "counter c");
+  editor.config.autocomplete = true;
+  editor_process_key(&editor, 'o');
+  idle_twice(&editor);
+  TEST_CHECK(menu_open(&editor));
+  editor_process_key(&editor, 0x05);
+  TEST_CHECK(!menu_open(&editor));
+  TEST_CHECK(strcmp(current_text(&editor), "counter co") == 0);
+  TEST_CHECK(editor.state == EditorState_EditMode);
+  editor_deinit(&editor);
+
+  // :set noautocomplete: only Ctrl-N opens it.
+  setup_insert_at_end(&editor, "counter c");
+  editor.config.autocomplete = false;
+  editor_process_key(&editor, 'o');
+  idle_twice(&editor);
+  TEST_CHECK(!menu_open(&editor));
+  editor_deinit(&editor);
+}
+
+// #include <: the include path's headers (YASVI_INCLUDE_PATH, the tests'
+// /tmp/yasvi_include_test), with no word typed yet; Ctrl-Y on a directory
+// goes on into it.
+void test_editor_autocomplete_include_paths(void) {
+  TEST_ASSERT(system("rm -rf /tmp/yasvi_include_test && mkdir -p /tmp/yasvi_include_test/sys && "
+                     "touch /tmp/yasvi_include_test/stdio.h /tmp/yasvi_include_test/sys/stat.h") == 0);
+  Editor editor;
+  setup_insert_at_end(&editor, "#include ");
+  editor.current_buffer->filetype = &g_filetype_c;
+  editor.config.autocomplete = true;
+
+  editor_process_key(&editor, '<');
+  idle_twice(&editor);
+  TEST_CHECK(menu_open(&editor));
+  TEST_CHECK(((const Completion*)editor.completion)->list.count == 2);  // stdio.h sys/
+
+  editor_process_key(&editor, 's');
+  editor_process_key(&editor, 'y');
+  idle_twice(&editor);
+  TEST_CHECK(menu_open(&editor));
+  editor_process_key(&editor, 0x0e);  // sys/
+  editor_process_key(&editor, 0x19);  // Ctrl-Y
+  TEST_CHECK(strcmp(current_text(&editor), "#include <sys/") == 0);
+  idle_twice(&editor);
+  TEST_CHECK(menu_open(&editor));
+  editor_process_key(&editor, 0x0e);
+  TEST_CHECK(strcmp(current_text(&editor), "#include <sys/stat.h") == 0);
+  editor_deinit(&editor);
+  TEST_CHECK(system("rm -rf /tmp/yasvi_include_test") == 0);
+}
+
 TEST_LIST = {
     {"test_editor_key_h_moves_left", test_editor_key_h_moves_left},
     {"test_editor_key_l_moves_right", test_editor_key_l_moves_right},
@@ -573,6 +734,13 @@ TEST_LIST = {
     {"test_editor_ctrl_e_puts_back_the_typed_word", test_editor_ctrl_e_puts_back_the_typed_word},
     {"test_editor_ctrl_n_without_matches", test_editor_ctrl_n_without_matches},
     {"test_editor_ctrl_n_completes_zig_builtins", test_editor_ctrl_n_completes_zig_builtins},
+    {"test_editor_autocomplete_opens_the_menu_when_idle",
+     test_editor_autocomplete_opens_the_menu_when_idle},
+    {"test_editor_autocomplete_follows_typing", test_editor_autocomplete_follows_typing},
+    {"test_editor_autocomplete_waits_for_typing_to_stop",
+     test_editor_autocomplete_waits_for_typing_to_stop},
+    {"test_editor_autocomplete_quiet_cases", test_editor_autocomplete_quiet_cases},
+    {"test_editor_autocomplete_include_paths", test_editor_autocomplete_include_paths},
 
     {NULL, NULL}
 };
