@@ -453,9 +453,10 @@ static CommandResult editor_process_command(Editor* editor) {
     editor_set_error_message(editor, "Out of memory");
     return CommandResult_Error;
   }
-  if (strcmp(command->buffer, "q") == 0) {
+  if (strcmp(command->buffer, "q") == 0 || strcmp(command->buffer, "q!") == 0) {
     // :q in :help, a :man page or the :cl log closes it, like vim's help
-    // window; vi exits from a file, or when nothing else is open.
+    // window; vi exits from a file, or when nothing else is open. :q never
+    // refuses a modified buffer, so :q! (vim's habit) does the same.
     if (editor->current_buffer != NULL && editor->current_buffer->autosave_disabled &&
         editor->number_of_buffers > 1) {
       editor_close_current_buffer(editor);
