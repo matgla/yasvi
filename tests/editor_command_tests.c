@@ -447,7 +447,7 @@ static void tag_write(const char* name, const char* content) {
 
 /* A two-file project with a tags file, and the editor on main.c. */
 static void tag_fixture_enter(Editor* editor, bool with_tags) {
-  strcpy(tag_dir, "/tmp/yasvi_tagnav_XXXXXX");
+  strlcpy(tag_dir, "/tmp/yasvi_tagnav_XXXXXX", sizeof(tag_dir));
   TEST_ASSERT(mkdtemp(tag_dir) != NULL);
   TEST_ASSERT(getcwd(tag_prev_cwd, sizeof(tag_prev_cwd)) != NULL);
   TEST_ASSERT(chdir(tag_dir) == 0);
@@ -586,10 +586,12 @@ void test_editor_system_tags(void) {
                   "puts\t%s\t/^int puts(const char *s);$/;\"\tp\n", header);
     fclose(tags);
 
-    // Ctrl-N offers libc's puts after "pu"
+    // Ctrl-N offers libc's puts after "put" ("pu" would offer yasc's
+    // `public` first: filetype words come before tags)
     editor_process_key(&editor, 'O');
     editor_process_key(&editor, 'p');
     editor_process_key(&editor, 'u');
+    editor_process_key(&editor, 't');
     editor_process_key(&editor, 0x0e);
     TEST_CHECK(strcmp(editor.current_buffer->current_row->data, "puts") == 0);
     TEST_MSG("line is [%s]", editor.current_buffer->current_row->data);

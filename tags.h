@@ -52,7 +52,9 @@ int tags_lookup(const char* tags_path, const char* name, TagEntry** out);
 
 /* Calls `visit` with the name of every tag starting with `prefix`, in file
  * order (a name defined in several places comes once per definition). Stops
- * early when `visit` returns false. Returns the number of names visited. */
+ * early when `visit` returns false. Returns the number of names visited.
+ * A file whose header says it is sorted (!_TAG_FILE_SORTED 1, as ctags
+ * writes it) is binary-searched rather than read whole. */
 int tags_for_each_name(const char* tags_path,
                        const char* prefix,
                        bool (*visit)(void* context, const char* name, size_t len),

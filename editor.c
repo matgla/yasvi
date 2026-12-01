@@ -38,6 +38,7 @@
 #include "fileops.h"
 #include "make.h"
 #include "man.h"
+#include "pathcomplete.h"
 #include "record.h"
 #include "indent.h"
 #include "run.h"
@@ -1402,34 +1403,52 @@ static const char* editor_system_tags(const Editor* editor) {
   return YASVI_SYSTEM_TAGS;
 }
 
-static void editor_complete(Editor* editor, int step) {
+// Gathers the candidates for the word before the cursor and opens the menu,
+// with nothing chosen yet. A word shorter than `min_length` opens nothing.
+// `quiet`: say nothing when there are no candidates (the automatic menu).
+// False when no menu opened.
+static bool editor_completion_begin(Editor* editor, int min_length, bool quiet) {
   if (editor->current_buffer == NULL) {
-    return;
+    return false;
   }
   if (editor->completion == NULL) {
     editor->completion = (Completion*)calloc(1, sizeof(Completion));
     if (editor->completion == NULL) {
-      return;
+      return false;
     }
     editor->completion->selected = -1;
   }
   Completion* completion = editor->completion;
-  if (!completion->active) {
-    BufferRow* row = buffer_get_current_line(editor->current_buffer);
-    if (row == NULL) {
-      return;
+  BufferRow* row = buffer_get_current_line(editor->current_buffer);
+  if (row == NULL) {
+    return false;
+  }
+  const Filetype* filetype = editor->current_buffer->filetype;
+  const int cursor = editor_get_cursor_x(editor);
+  // An #include, an import: the name of a file or module, not a word.
+  int start = cursor;
+  const PathContext path = path_context(filetype != NULL ? filetype->name : NULL, row->data,
+                                        row->len, cursor, &start);
+  if (path == PathContext_None) {
+    start = completion_word_start(row->data, row->len, cursor,
+                                  filetype != NULL ? filetype->word_prefix_chars : NULL);
+    if (cursor - start < min_length) {
+      return false;
     }
-    const Filetype* filetype = editor->current_buffer->filetype;
-    const int cursor = editor_get_cursor_x(editor);
-    const int start = completion_word_start(row->data, row->len, cursor,
-                                            filetype != NULL ? filetype->word_prefix_chars : NULL);
-    char* prefix = (char*)malloc((size_t)(cursor - start) + 1);
-    if (prefix == NULL) {
-      return;
-    }
-    memcpy(prefix, &row->data[start], (size_t)(cursor - start));
-    prefix[cursor - start] = '\0';
+  }
+  char* prefix = (char*)malloc((size_t)(cursor - start) + 1);
+  if (prefix == NULL) {
+    return false;
+  }
+  memcpy(prefix, &row->data[start], (size_t)(cursor - start));
+  prefix[cursor - start] = '\0';
 
+  if (path != PathContext_None) {
+    const char* filename = buffer_get_filename(editor->current_buffer);
+    char* file_dir = filename != NULL ? path_dirname(filename) : NULL;
+    path_collect(&completion->list, path, prefix, file_dir, YASVI_INCLUDE_PATH);
+    free(file_dir);
+  } else {
     char* tags_path = tags_find_file(buffer_get_filename(editor->current_buffer));
     CompletionSources sources = {
       .current = editor->current_buffer,
@@ -1440,25 +1459,104 @@ static void editor_complete(Editor* editor, int step) {
     };
     completion_collect(&completion->list, prefix, start, &sources);
     free(tags_path);
-    if (completion->list.count == 0) {
-      free(prefix);
-      editor_set_error_message(editor, "No completions");
-      return;
-    }
-    if (editor->error_message) {
-      editor_clear_error_message(editor);
-    }
-    completion->active = true;
-    completion->row = row;
-    completion->start = start;
-    completion->original = prefix;
-    completion->inserted_len = cursor - start;
-    completion->selected = -1;
   }
-  editor_completion_replace(editor, completion_step(completion, step));
+  if (completion->list.count == 0) {
+    free(prefix);
+    completion_list_free(&completion->list);
+    if (!quiet) {
+      editor_set_error_message(editor, "No completions");
+    }
+    return false;
+  }
+  if (editor->error_message) {
+    editor_clear_error_message(editor);
+  }
+  completion->active = true;
+  completion->row = row;
+  completion->start = start;
+  completion->original = prefix;
+  completion->inserted_len = cursor - start;
+  completion->selected = -1;
   // The menu is drawn over the rows around the cursor; redraw them all so a
   // shorter or moved menu leaves nothing behind.
   editor_mark_dirty_whole_screen(editor);
+  return true;
+}
+
+static int g_autocomplete_pending;
+
+static void editor_complete(Editor* editor, int step) {
+  g_autocomplete_pending = 0;
+  if ((editor->completion == NULL || !editor->completion->active) &&
+      !editor_completion_begin(editor, 0, false)) {
+    return;
+  }
+  editor_completion_replace(editor, completion_step(editor->completion, step));
+  editor_mark_dirty_whole_screen(editor);
+}
+
+// The automatic menu (config.autocomplete): a key typed in insert mode that
+// can change the word before the cursor asks for it, and it opens once the
+// editor is idle with no key waiting -- a paste or fast typing gathers no
+// candidates for every character. g_autocomplete_pending (above
+// editor_complete) is 1: asked, 2: one idle pass went by.
+
+#define EDITOR_AUTOCOMPLETE_MIN_LENGTH 2
+
+// After `key` was handled in insert mode.
+static void editor_autocomplete_note_key(const Editor* editor, int key) {
+  const Filetype* filetype =
+    editor->current_buffer != NULL ? editor->current_buffer->filetype : NULL;
+  const bool word_key = (key < 128 && (isalnum(key) || key == '_')) ||
+                        (filetype != NULL && filetype->word_prefix_chars != NULL &&
+                         key > 0 && key < 128 && strchr(filetype->word_prefix_chars, key) != NULL);
+  const bool backspace = key == KEY_BACKSPACE || key == 127 || key == EDITOR_KEY_CTRL_H;
+  // What starts or extends a file or module name (#include <, "x/, a.b);
+  // editor_completion_begin then finds whether the line is one.
+  const bool path_key = key == '<' || key == '"' || key == '/' || key == '.' || key == '-';
+  g_autocomplete_pending =
+    editor->config.autocomplete && (word_key || backspace || path_key) ? 1 : 0;
+}
+
+// From editor_idle: opens the menu asked for. True when it opened.
+static bool editor_autocomplete_idle(Editor* editor) {
+  if (g_autocomplete_pending == 0) {
+    return false;
+  }
+  if (editor->state != EditorState_EditMode ||
+      (editor->completion != NULL && editor->completion->active)) {
+    g_autocomplete_pending = 0;
+    return false;
+  }
+  if (g_autocomplete_pending == 1) {
+    // The pass straight after the key: the main loop has not looked for
+    // another one yet.
+    g_autocomplete_pending = 2;
+    return false;
+  }
+  g_autocomplete_pending = 0;
+  // Only at the end of a word: typing into the middle of one is an edit.
+  const BufferRow* row = buffer_get_current_line(editor->current_buffer);
+  const int cursor = editor_get_cursor_x(editor);
+  if (row != NULL && cursor < row->len &&
+      (isalnum((unsigned char)row->data[cursor]) || row->data[cursor] == '_')) {
+    return false;
+  }
+  return editor_completion_begin(editor, EDITOR_AUTOCOMPLETE_MIN_LENGTH, true);
+}
+
+// After Ctrl-Y kept a candidate: a directory ("sys/") or a module package
+// ("stdlib.") goes on into what is inside it.
+static void editor_autocomplete_after_accept(const Editor* editor) {
+  const BufferRow* row = buffer_get_current_line(editor->current_buffer);
+  const int cursor = editor_get_cursor_x(editor);
+  if (!editor->config.autocomplete || row == NULL || cursor <= 0 || cursor > row->len) {
+    return;
+  }
+  const char last = row->data[cursor - 1];
+  if (last == '/' || last == '.') {
+    g_autocomplete_pending = 1;
+  }
 }
 
 // Ends a completion, keeping the chosen text or, with `restore`, putting the
@@ -1468,7 +1566,7 @@ static void editor_completion_end(Editor* editor, bool restore) {
   if (completion == NULL || !completion->active) {
     return;
   }
-  if (restore) {
+  if (restore && completion->selected >= 0) {
     editor_completion_replace(editor, completion->original);
   }
   completion_reset(completion);
@@ -2554,6 +2652,9 @@ static void editor_handle_key(Editor* editor, int key) {
           // Ctrl-E puts back what was typed; anything else keeps the match,
           // and a key other than Ctrl-Y then does what it always does.
           editor_completion_end(editor, key == EDITOR_KEY_CTRL_E);
+          if (key == EDITOR_KEY_CTRL_Y) {
+            editor_autocomplete_after_accept(editor);
+          }
           if (key == EDITOR_KEY_CTRL_E || key == EDITOR_KEY_CTRL_Y) {
             return;
           }
@@ -2566,6 +2667,7 @@ static void editor_handle_key(Editor* editor, int key) {
           return;
         }
         editor_insert_char(editor, key);
+        editor_autocomplete_note_key(editor, key);
         return;
       case EditorState_FileManager:
         editor_process_file_manager_key(editor, key);
@@ -2851,9 +2953,9 @@ void editor_autosave_tick(Editor* editor, long long now_ms) {
 }
 
 bool editor_idle(Editor* editor) {
-  bool redraw = false;
+  bool redraw = editor_autocomplete_idle(editor);
   if (editor->terminal != NULL && termpanel_poll(editor->terminal)) {
-    redraw = editor->terminal->visible;
+    redraw = redraw || editor->terminal->visible;
   }
   // Only read the clock when something waits for an autosave or a flush.
   long long now_ms = -1;
@@ -4439,7 +4541,7 @@ static CommandResult editor_set_option(Editor* editor, const char* args) {
       buffer->shiftwidth = editor->config.shiftwidth;
     }
   }
-  char options[64];
+  char options[128];  // every setting (config_describe): ~70 now
   if (local && config_result != ConfigSet_BadValue) {
     config_describe_setting(&editor->config, args, options, sizeof(options));
   }
@@ -4484,7 +4586,7 @@ static CommandResult editor_set_option(Editor* editor, const char* args) {
   }
   char description[192];
   make_config_describe(&state->config, NULL, description, sizeof(description));
-  char message[260];
+  char message[sizeof(options) + 200];
   snprintf(message, sizeof(message), "%s %s", options, description);
   editor_set_status_message(editor, message);
   return CommandResult_Success;

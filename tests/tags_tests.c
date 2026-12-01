@@ -216,6 +216,78 @@ void test_tags_find_file_walks_up_from_the_edited_file(void) {
   rmdir(dir);
 }
 
+typedef struct {
+  char names[4096];
+  size_t used;
+  int count;
+} NameLog;
+
+static bool log_name(void* context, const char* name, size_t len) {
+  NameLog* log = (NameLog*)context;
+  if (log->used + len + 2 < sizeof(log->names)) {
+    memcpy(&log->names[log->used], name, len);
+    log->used += len;
+    log->names[log->used++] = ' ';
+    log->names[log->used] = '\0';
+  }
+  ++log->count;
+  return true;
+}
+
+// A sorted file is binary-searched: every prefix finds what reading the same
+// lines whole (the header saying unsorted) finds, at the start, in the middle
+// and past the end, with names of every length round the search's probes.
+void test_tags_for_each_name_sorted_matches_linear(void) {
+  char dir[] = "/tmp/yasvi_tags_XXXXXX";
+  TEST_ASSERT(mkdtemp(dir) != NULL);
+  char sorted_path[256];
+  char linear_path[256];
+  snprintf(sorted_path, sizeof(sorted_path), "%s/sorted", dir);
+  snprintf(linear_path, sizeof(linear_path), "%s/linear", dir);
+  FILE* sorted = fopen(sorted_path, "w");
+  FILE* linear = fopen(linear_path, "w");
+  TEST_ASSERT(sorted != NULL && linear != NULL);
+  fputs("!_TAG_FILE_FORMAT\t2\t/extended format/\n"
+        "!_TAG_FILE_SORTED\t1\t/0=unsorted, 1=sorted/\n", sorted);
+  fputs("!_TAG_FILE_FORMAT\t2\t/extended format/\n"
+        "!_TAG_FILE_SORTED\t0\t/0=unsorted, 1=sorted/\n", linear);
+  // "a".."z" x "a".."z" x a run of 'x' of varying length: sorted bytewise.
+  for (char a = 'a'; a <= 'z'; ++a) {
+    for (char b = 'a'; b <= 'z'; ++b) {
+      char padding[40];
+      const int pad = (a * 7 + b * 3) % 30;
+      memset(padding, 'x', (size_t)pad);
+      padding[pad] = '\0';
+      for (int k = 0; k < 2; ++k) {  // a name defined twice comes twice
+        fprintf(sorted, "%c%c%s\tf%d.c\t/^int %c%c;$/;\"\tv\n", a, b, padding, k, a, b);
+        fprintf(linear, "%c%c%s\tf%d.c\t/^int %c%c;$/;\"\tv\n", a, b, padding, k, a, b);
+      }
+    }
+  }
+  fclose(sorted);
+  fclose(linear);
+
+  const char* prefixes[] = {"a", "aa", "ab", "m", "mq", "mqx", "z", "zz", "zzx",
+                            "zzz", "A", "_", "0", "~", "q"};
+  for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); ++i) {
+    NameLog from_sorted = {{0}, 0, 0};
+    NameLog from_linear = {{0}, 0, 0};
+    const int sorted_count = tags_for_each_name(sorted_path, prefixes[i], log_name, &from_sorted);
+    const int linear_count = tags_for_each_name(linear_path, prefixes[i], log_name, &from_linear);
+    TEST_CHECK(sorted_count == linear_count);
+    TEST_CHECK(strcmp(from_sorted.names, from_linear.names) == 0);
+    TEST_MSG("prefix %s: sorted %d '%.60s', linear %d '%.60s'", prefixes[i], sorted_count,
+             from_sorted.names, linear_count, from_linear.names);
+  }
+  NameLog log = {{0}, 0, 0};
+  TEST_CHECK(tags_for_each_name(sorted_path, "mq", log_name, &log) == 2);
+  TEST_CHECK(tags_for_each_name(sorted_path, "a", log_name, &log) == 52);
+
+  unlink(sorted_path);
+  unlink(linear_path);
+  rmdir(dir);
+}
+
 TEST_LIST = {
   {"tags_parse_anchored_pattern", test_tags_parse_anchored_pattern},
   {"tags_parse_escapes", test_tags_parse_escapes},
@@ -229,6 +301,8 @@ TEST_LIST = {
   {"tags_parse_resolves_filename_against_tags_dir",
    test_tags_parse_resolves_filename_against_tags_dir},
   {"tags_lookup_collects_every_match", test_tags_lookup_collects_every_match},
+  {"tags_for_each_name_sorted_matches_linear",
+   test_tags_for_each_name_sorted_matches_linear},
   {"tags_find_line_by_pattern", test_tags_find_line_by_pattern},
   {"tags_find_line_by_number_clamps", test_tags_find_line_by_number_clamps},
   {"tags_find_file_walks_up_from_the_edited_file",

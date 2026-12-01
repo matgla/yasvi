@@ -31,7 +31,8 @@ The project is licensed under GNU General Public License v3.0 (GPL-3.0).
 ├── command.c/h         # Command line handling (ex commands)
 ├── help.c/h            # :help built-in help text (shown in its own buffer)
 ├── tags.c/h            # ctags "tags" file lookup (Ctrl-], :tag, Ctrl-T)
-├── completion.c/h      # insert-mode word completion (Ctrl-N / Ctrl-P)
+├── completion.c/h      # insert-mode word completion (Ctrl-N / Ctrl-P, automatic menu)
+├── pathcomplete.c/h    # #include / import / @import("...") name completion
 ├── autosave.c/h        # crash-recovery autosave, :recover / :delautosave
 ├── man.c/h             # :man / K manual page lookup (MANPATH, aliases, .gz)
 ├── make.c/h            # :make settings (.yasvirc, :set), script, error list,
@@ -158,6 +159,8 @@ cd tests && make run
 - `record_tests.c`: config file and `:set record`, the `.rec` format, recording
   through the editor
 - `shell_command_tests.c`: `:!cmd`, `:r !cmd`, `:r FILE`, `%` expansion
+- `pathcomplete_tests.c`: `#include`/`import`/`@import` contexts and their
+  candidates from a scratch tree
 - `file_ops_tests.c`: paths, file operations, completion, the tree's refresh
   and navigation, `:e`/`:open`, the tree's a/A/r/c/d keys, Tab completion
 - `indent_tests.c`: block openers, bracket matching, the indent step, and
@@ -307,12 +310,37 @@ screen ends):
 - `Ctrl-Y`: keep the candidate; any other key keeps it too and then does what
   it always does (`Esc` leaves insert mode)
 
+The menu also opens by itself (`config.autocomplete`, `:set ac` / `:set noac`,
+on by default): a word character, Backspace or one of `< " / . -` typed in
+insert mode asks for it (`editor_autocomplete_note_key`), and `editor_idle`
+opens it on its second pass with no key in between -- the first pass comes
+straight after the key, before the main loop has looked for another, so a
+paste or fast typing gathers nothing per character. It needs 2 characters of
+a word (`EDITOR_AUTOCOMPLETE_MIN_LENGTH`; a file or module name opens at 0),
+only at the end of a word, says nothing when there are no candidates, and puts
+nothing in the line: Ctrl-N/Ctrl-P pick, the next typed key closes it and asks
+again. Ctrl-Y on a directory (`sys/`) or a module package (`stdlib.`) opens
+what is inside. Zeroed test editors have it off.
+
+File and module names (`pathcomplete.c`, `path_context` then `path_collect`)
+replace the word candidates where the line names one: `#include "..."` (the
+edited file's directory, then the include path), `#include <...>` (headers and
+directories on `YASVI_INCLUDE_PATH`, default `/usr/include:/usr/lib/tcc/include`;
+the editor tests use `/tmp/yasvi_include_test`), yasc's `import a.b` (modules
+`a/b.yc` / `a/b.ymi` next to the file, then on the include path; a directory
+holding modules is a package, offered with its `.`) and Zig's `@import("...")`
+(`.zig` files and directories next to the file).
+
 Candidates, without duplicates: words of the current buffer (nearest
 following first, wrapping round), then of the other open buffers, then the
 filetype's `completion_words` (keywords and types; Zig adds its `@builtins`,
 and its `word_prefix_chars` "@" lets `@im` complete to `@import`), then names
 from the `tags` file, then -- in C buffers -- the C library's tags
 (`YASVI_SYSTEM_TAGS`, `/usr/share/yasvi/libc.tags`, `editor_system_tags`).
+A tags file whose header says `!_TAG_FILE_SORTED 1` (ctags' default) is
+binary-searched by `tags_for_each_name` instead of read whole: the automatic
+menu looks names up at every pause in typing, and the C library's tags are
+over half a megabyte on the board's flash.
 At most `COMPLETION_MAX_ITEMS` (256). `:tag` and Ctrl-] fall back to the same
 file when the project's tags (or no tags file) lack a name, so `printf`
 jumps to its prototype in `/usr/include/stdio.h`. `build_rootfs.sh` writes it
