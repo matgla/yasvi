@@ -13,7 +13,7 @@ The project is licensed under GNU General Public License v3.0 (GPL-3.0).
 - **UI Library**: ncurses
 - **Test Framework**: acutest (single-header C testing framework)
 - **Supported Compilers**: 
-  - Primary: `armv8m-tcc` (TinyCC for ARMv8-M)
+  - Primary: `armv8m-yasc` (TinyCC for ARMv8-M)
   - Fallback: `gcc` with AddressSanitizer support
 
 ## Project Structure
@@ -106,12 +106,12 @@ The project is licensed under GNU General Public License v3.0 (GPL-3.0).
 
 - ncurses development libraries
 - make
-- gcc or armv8m-tcc compiler
+- gcc or armv8m-yasc compiler
 
 ### Build Commands
 
 ```bash
-# Build the editor (default compiler: armv8m-tcc)
+# Build the editor (default compiler: armv8m-yasc)
 make
 
 # Build with specific compiler

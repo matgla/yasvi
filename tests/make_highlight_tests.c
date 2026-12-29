@@ -73,8 +73,8 @@ void test_make_detected(void) {
 }
 
 void test_make_assignment(void) {
-  // CC ?= armv8m-tcc
-  Buffer* buffer = make_line("CC ?= armv8m-tcc");
+  // CC ?= armv8m-yasc
+  Buffer* buffer = make_line("CC ?= armv8m-yasc");
   check_range(buffer->current_row, 0, 2, EHighlightToken_Type);
   check_range(buffer->current_row, 2, 3, EHighlightToken_Normal);
   check_range(buffer->current_row, 3, 5, EHighlightToken_Symbol);
@@ -149,7 +149,7 @@ void test_make_rule_and_recipe(void) {
 
 void test_make_directives(void) {
   const char* lines[] = {
-    "ifeq ($(CC), armv8m-tcc)",
+    "ifeq ($(CC), armv8m-yasc)",
     "-include $(OBJS:.o=.d)",
     "export PATH := /bin",
     "else ifneq \"a\" \"b\"",
