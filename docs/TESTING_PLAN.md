@@ -326,7 +326,7 @@ coverage:
 
 #### 6.2 Continuous Integration
 - GitHub Actions workflow for automated testing
-- Run tests on multiple compilers (gcc, clang, armv8m-tcc)
+- Run tests on multiple compilers (gcc, clang, armv8m-yasc)
 - AddressSanitizer and UBSan in CI
 
 #### 6.3 Test Organization

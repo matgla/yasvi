@@ -16,7 +16,7 @@ Yet Another Simple VI: a small vi-like text editor for
 ## Building
 
 In the YasOS tree the editor is built by `build_rootfs.sh` with the TinyCC
-cross compiler (`armv8m-tcc`) and installed as `vi`.
+cross compiler (`armv8m-yasc`) and installed as `vi`.
 
 On a PC, inside the YasOS tree, once `libs/yasos_curses` is built:
 

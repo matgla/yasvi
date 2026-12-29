@@ -1,4 +1,4 @@
-CC ?= armv8m-tcc
+CC ?= armv8m-yasc
 CFLAGS = -Wall -Wextra $(ROOTFS_DEBUG_CFLAGS)
 # build_rootfs.sh's optimisation level (-O2), as every other app takes it.
 CFLAGS += $(ROOTFS_OPT_CFLAGS)
@@ -10,7 +10,7 @@ LDFLAGS =
 SRCS = $(wildcard *.c) $(wildcard filetypes/*.c)
 OBJS = $(patsubst %.c, build/%.o, $(SRCS))
 
-ifeq ($(CC), armv8m-tcc)
+ifeq ($(CC), armv8m-yasc)
 CFLAGS += -I../../rootfs/usr/include
 LDFLAGS += -L../../rootfs/lib -lncurses
 # Its own stack profile: peaks at 10.6 KiB, and waits for the keyboard, so it leaves
